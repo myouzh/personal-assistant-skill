@@ -4,10 +4,10 @@
 
 **Manage project progress, personal goals, and daily tasks on your machine, with one shared record for the browser and your AI agents.**
 
-![Agent Skill](https://img.shields.io/badge/type-Agent%20Skill-0e7c56)
-![Local dashboard](https://img.shields.io/badge/dashboard-local-0e7c56)
-![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-0e7c56)
-![SQLite](https://img.shields.io/badge/storage-SQLite-0e7c56)
+![Agent Skill](https://img.shields.io/badge/type-Agent%20Skill-7544b5)
+![Local dashboard](https://img.shields.io/badge/dashboard-local-146d57)
+![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-255bb5)
+![SQLite](https://img.shields.io/badge/storage-SQLite-9b4516)
 
 [简体中文](README.md) · [Download ZIP](https://github.com/myouzh/personal-assistant-skill/archive/refs/heads/main.zip)
 

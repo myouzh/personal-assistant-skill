@@ -4,10 +4,10 @@
 
 **在本机管理项目进度、个人目标和每日任务，让网页与 Agent 使用同一份工作记录。**
 
-![Agent Skill](https://img.shields.io/badge/type-Agent%20Skill-0e7c56)
-![Local dashboard](https://img.shields.io/badge/dashboard-local-0e7c56)
-![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-0e7c56)
-![SQLite](https://img.shields.io/badge/storage-SQLite-0e7c56)
+![Agent Skill](https://img.shields.io/badge/type-Agent%20Skill-7544b5)
+![Local dashboard](https://img.shields.io/badge/dashboard-local-146d57)
+![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-255bb5)
+![SQLite](https://img.shields.io/badge/storage-SQLite-9b4516)
 
 [English](README.en.md) · [下载 ZIP](https://github.com/myouzh/personal-assistant-skill/archive/refs/heads/main.zip)
 
