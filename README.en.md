@@ -13,7 +13,7 @@
 
 </div>
 
-**Contents** · [What it does](#what-it-does) · [Dashboard preview](#dashboard-preview) · [Quick start](#quick-start) · [Platforms](#supported-platforms) · [Agents](#supported-agents) · [Data and handoff](#data-and-handoff) · [Repository layout](#repository-layout)
+**Contents** · [What it does](#what-it-does) · [Dashboard preview](#dashboard-preview) · [Quick start](#quick-start) · [Platforms](#supported-platforms) · [Agents](#supported-agents) · [Scan status](#scan-status) · [Data and handoff](#data-and-handoff) · [Repository layout](#repository-layout)
 
 ## What it does
 
@@ -25,6 +25,7 @@ Personal Assistant is a local dashboard for tracking what you want to achieve, w
 | **Goals · 我的目标** | Set completion criteria, priorities, deadlines, next steps, and milestones. |
 | **Calendar · 工作日历** | Inspect tasks and activity by date. Link AI conversation summaries to tasks and record verified outcomes. Weekly reviews distinguish manual rescheduling from automatic deferrals. |
 | **Projects · 项目总览** | See project status, results, blockers, next steps, folder size, last filesystem modification, and last recorded activity. |
+| **Scan status · 扫描状态** | Check import totals, missing records, source selection, lookback, and conversation cleanup. |
 | **Skills · 技能清单** | Find installed skill entry points and compare same-name skill descriptions across local clients. |
 
 ## Dashboard preview
@@ -101,10 +102,23 @@ The dashboard uses the Python standard library and SQLite. It listens on `127.0.
 | --- | --- | --- |
 | **Codex, local** | Copy `personal-assistant/` to `~/.agents/skills/`. Invoke `$personal-assistant`. [Codex Skills docs](https://developers.openai.com/codex/skills) | Reads the supported local Codex history indexes and session logs. |
 | **Claude Code, local** | Copy `personal-assistant/` to `~/.claude/skills/`. Invoke `/personal-assistant`. [Claude Code Skills docs](https://code.claude.com/docs/en/skills) | Reads the supported local Claude Code session logs. |
-| **Cursor, Gemini CLI, WorkBuddy, CodeBuddy, and other local agents** | Agents with filesystem and shell access can read the skill or the installed `个人助理/AGENTS.md` and share the same CLI. | Their local skill directories can contribute to the inventory. Native invocation and conversation import are unverified. |
+| **Cursor, Gemini CLI, CodeBuddy, and other local agents** | Agents with filesystem and shell access can read the skill or the installed `个人助理/AGENTS.md` and share the same CLI. | Their local skill directories can contribute to the inventory. Native invocation and conversation import are unverified. |
 | **Remote or cloud agents** | The execution environment needs access to the same installation directory and its CLI. | Local history is available only when the execution environment can access those files. |
 
-Conversation import is scoped to the selected workspace and uses visible text from supported local histories. The dashboard groups each conversation once per day.
+Conversation import is scoped to the selected workspace. Supported local histories include Codex, Claude Code, WorkBuddy, and Antigravity sessions with verified workspace paths. Doubao Work accepts manually prepared JSONL. The dashboard groups each conversation once per day.
+
+## Scan status
+
+The dashboard shows cumulative imports, the last successful scan, and a status message for each source. Git counts commits. Conversation sources count daily conversation records. The lookback includes today, with 0 representing all history. Changing this setting affects future imports and keeps already imported records.
+
+| Source | Import scope |
+| --- | --- |
+| Git, Codex, Claude Code | On by default for tracked repositories and matching local workspace history. |
+| WorkBuddy | Optional. Reads workspace-matched messages in `~/.workbuddy/projects/*/*.jsonl`. |
+| Antigravity | Optional. Reads local Desktop, IDE or CLI indexes and JSONL logs when a local working directory can be verified. |
+| Doubao Work | Optional manual JSONL import. Put prepared files in `个人助理/imports/doubao/`. [Record format](personal-assistant/assets/app/AGENTS.md#扫描状态与会话清理) |
+
+Clearing conversations removes their imported text, summaries, and links, and pauses the selected sources. The assistant preserves original logs, backups, and manually verified outcomes. Re-enabling a source permits reimport using the current lookback.
 
 ## Data and handoff
 

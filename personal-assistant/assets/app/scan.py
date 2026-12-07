@@ -11,6 +11,7 @@ from skill_inventory import sync_inventory
 from conversations import collect
 from core import ZONE, add_event, day, reference, rollover_tasks, rows, today
 from reviews import refresh_reviews
+import scan_status
 
 SKIP = {
     "node_modules",
@@ -128,7 +129,7 @@ def run_git(root, *args):
     return p.stdout
 
 
-def scan_repo(db, pid, base, repo, when):
+def scan_repo(db, pid, base, repo, when, since, report):
     rel = repo.relative_to(base).as_posix()
     refs = run_git(repo, "rev-parse", "--all").decode().split()
     # A detached HEAD can contain work reachable from no branch.
@@ -160,6 +161,9 @@ def scan_repo(db, pid, base, repo, when):
             sha, timestamp, subject, names = parts
             sha = sha.decode("ascii")
             stamp = datetime.fromtimestamp(int(timestamp), ZONE).date().isoformat()
+            if stamp < since:
+                report["older"] = True
+                continue
             eid = add_event(
                 db,
                 f"git:{pid}:{sha}",
@@ -217,7 +221,7 @@ def scan_report(db, pid, base, path, stamp, force):
     db.execute("INSERT OR REPLACE INTO reports VALUES(?,?,?)", (pid, rel, stamp))
 
 
-def scan_project(db, p, base, when):
+def scan_project(db, p, base, when, since, git):
     pid = p["id"]
     if not base.is_dir() or linked_path(base):
         return
@@ -260,8 +264,10 @@ def scan_project(db, p, base, when):
         changed.update(removed)
     committed = set()
     old_count = db.execute("SELECT count(*) FROM commits WHERE project=?", (pid,)).fetchone()[0]
-    for repo in repos:
-        committed.update(scan_repo(db, pid, base, repo, when))
+    if git is not None:
+        git["inputs"] += len(repos)
+        for repo in repos:
+            committed.update(scan_repo(db, pid, base, repo, when, since, git))
     new_count = db.execute("SELECT count(*) FROM commits WHERE project=?", (pid,)).fetchone()[0]
     for path, stamp in docs:
         scan_report(db, pid, base, path, stamp, new_count != old_count)
@@ -335,6 +341,10 @@ def matches_blob(path, oid):
 def scan(db, root, initial=False):
     when = today()
     errors = []
+    options = scan_status.settings(db)
+    since = scan_status.cutoff(when, options["days"])
+    diagnostics = {s: dict(inputs=0, older=False, errors=[]) for s in options["sources"]}
+    git = diagnostics.get("Git")
     root_project = db.execute("SELECT value FROM config WHERE key='root_project'").fetchone()
     if root_project:
         db.execute("INSERT OR IGNORE INTO projects(path,state) VALUES(?,'tracked')", (root_project[0],))
@@ -367,17 +377,20 @@ def scan(db, root, initial=False):
             continue
         db.execute("SAVEPOINT project_scan")
         try:
-            scan_project(db, p, base, when)
+            scan_project(db, p, base, when, since, git)
         except (OSError, subprocess.SubprocessError) as err:
             db.execute("ROLLBACK TO project_scan")
             errors.append(str(err))
+            if git is not None:
+                git["errors"].append(str(err))
         finally:
             db.execute("RELEASE project_scan")
     sync_inventory(db, root)
-    errors.extend(collect(db, root))
+    errors.extend(collect(db, root, diagnostics, since))
     now = datetime.now(ZONE)
     rollover_tasks(db, now.date().isoformat())
     refresh_reviews(db, now)
+    scan_status.update(db, options, diagnostics, now)
     db.execute(
         "INSERT OR REPLACE INTO config VALUES('scanned',?)",
         (now.isoformat(timespec="seconds"),),

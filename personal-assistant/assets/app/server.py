@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import urlopen
 
-from assistantctl import apply, read_state, rescan
+from assistantctl import apply, clear_imported, import_settings, read_state, rescan
 from conversations import conversation
 from core import Conflict, connect, rows, today
 
@@ -78,7 +78,8 @@ def serve(home, port, open_page):
                     when = query.get("day", [today()])[0]
                     year = query.get("year", [when[:4]])[0]
                     month = query.get("review_month", [None])[0]
-                    return self.send(200, read_state(home, when, year, query.get("reviews") == ["1"], month))
+                    return self.send(200, read_state(home, when, year, query.get("reviews") == ["1"], month,
+                        query.get("scans") == ["1"]))
                 return self.send(404, {"error": "不存在的页面"})
             except (ValueError, OverflowError) as exc:
                 return self.send(400, {"error": str(exc)})
@@ -96,6 +97,10 @@ def serve(home, port, open_page):
                 if not 0 < size <= 65536:
                     return self.send(400, {"error": "无效的请求大小"})
                 body = json.loads(self.rfile.read(size))
+                if self.path == "/api/scan/settings" and isinstance(body, dict):
+                    return self.send(200, import_settings(home, body))
+                if self.path == "/api/scan/clear" and isinstance(body, dict):
+                    return self.send(200, clear_imported(home, body))
                 if self.path == "/api/scan":
                     return self.send(200, {"scan_errors": rescan(home)})
                 if self.path == "/api/apply" and isinstance(body, dict):

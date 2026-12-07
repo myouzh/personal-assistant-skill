@@ -1469,3 +1469,10 @@ form footer {
 .goal-recommendations h3 { margin: 0; font-size: 16px; }
 
 .chat-actions { margin-top: 8px; }
+
+.scan-source { display: flex; gap: 12px; align-items: baseline; }
+.scan-source span { color: var(--muted); font-size: var(--fs-sm); }
+.scan-source b { margin-left: auto; }
+.scan-status li p { overflow-wrap: anywhere; }
+.scan-source-options { border: 1px solid var(--line); border-radius: 8px; margin: 12px 0; }
+#fields .scan-source-options label, #fields .scan-confirm { display: flex; align-items: center; gap: 8px; }

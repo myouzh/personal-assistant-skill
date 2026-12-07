@@ -7,6 +7,8 @@ import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 from chat_summary import refresh
 from core import ZONE, add_event, connect, rows
@@ -57,8 +59,10 @@ def plain(content):
 def timestamp(value):
     if isinstance(value, (int, float)):
         return datetime.fromtimestamp(value / 1000, ZONE)
+    if not isinstance(value, str):
+        return None
     try:
-        stamp = datetime.fromisoformat((value or "").replace("Z", "+00:00"))
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
         return stamp.replace(tzinfo=stamp.tzinfo or timezone.utc).astimezone(ZONE)
     except (ValueError, TypeError):
         return None
@@ -93,7 +97,7 @@ def source_db(path):
     )
 
 
-def desktop(db, home, locate, indexed):
+def desktop(db, home, locate, indexed, emit, since):
     state, history = home / "state_5.sqlite", home / "thread_history_1.sqlite"
     if not state.is_file() or not history.is_file():
         return
@@ -117,8 +121,8 @@ def desktop(db, home, locate, indexed):
                 # Desktop user item IDs may differ from rollout message IDs.
                 prefix = f"chat:Codex:{sid}:{pid}:"
                 db.execute(
-                    "DELETE FROM chat_messages WHERE event IN (SELECT id FROM events WHERE substr(key,1,?)=?)",
-                    (len(prefix), prefix),
+                    "DELETE FROM chat_messages WHERE event IN (SELECT id FROM events WHERE substr(key,1,?)=? AND day>=?)",
+                    (len(prefix), prefix, since),
                 )
             if last == cursor:
                 continue
@@ -130,7 +134,7 @@ def desktop(db, home, locate, indexed):
             ):
                 item = json.loads(raw)
                 role = "user" if item["type"] == "userMessage" else "assistant"
-                save(
+                emit(
                     db,
                     "Codex",
                     sid,
@@ -143,8 +147,8 @@ def desktop(db, home, locate, indexed):
                 )
             if not row:
                 db.execute(
-                    "DELETE FROM events WHERE substr(key,1,?)=? AND NOT EXISTS(SELECT 1 FROM chat_messages WHERE event=events.id)",
-                    (len(prefix), prefix),
+                    "DELETE FROM events WHERE substr(key,1,?)=? AND day>=? AND NOT EXISTS(SELECT 1 FROM chat_messages WHERE event=events.id)",
+                    (len(prefix), prefix, since),
                 )
             db.execute("INSERT OR REPLACE INTO config VALUES(?,?)", (key, str(last)))
 
@@ -163,13 +167,13 @@ def visible_input(body):
     )
 
 
-def transcript(db, path, client, locate, indexed, scope):
+def transcript(db, path, client, locate, indexed, scope, emit, workspace="", session=""):
     stat = path.stat()
     key = f"chatfile:{client}:{path}"
     row = db.execute("SELECT value FROM config WHERE key=?", (key,)).fetchone()
     identity = f"{scope}:{stat.st_ino}"
     offset = 0
-    cwd = sid = title = ""
+    cwd, sid, title = workspace, session, ""
     if row:
         prev = json.loads(row[0])
         if prev["identity"] == identity and prev["offset"] <= stat.st_size:
@@ -221,6 +225,21 @@ def transcript(db, path, client, locate, indexed, scope):
                     if (text := plain([part])) and (role != "user" or visible_input(text))
                 )
                 mid = x.get("id")
+            elif client == "Antigravity":
+                role = {"USER_INPUT": "user", "PLANNER_RESPONSE": "assistant"}.get(r.get("type"))
+                if role is None:
+                    continue
+                body = plain(r.get("content"))
+                mid = str(r["step_index"]) if "step_index" in r else None
+            elif client in ("WorkBuddy", "豆包工作"):
+                if r.get("type", "message") != "message" or r.get("role") not in ("user", "assistant"):
+                    continue
+                role = r["role"]
+                cwd, sid = r.get("cwd", ""), r.get("sessionId", "")
+                body = plain(r.get("content"))
+                mid = r.get("id")
+                if role == "user" and not visible_input(body):
+                    continue
             else:
                 role = r.get("type")
                 if role not in ("user", "assistant") or r.get("isMeta") or r.get("isSidechain"):
@@ -236,9 +255,9 @@ def transcript(db, path, client, locate, indexed, scope):
             relevant = True
             if not title and role == "user":
                 title = " ".join(body.split())[:110]
-            stamp = timestamp(r.get("timestamp"))
+            stamp = timestamp(r.get("timestamp", r.get("created_at")))
             mid = mid or hashlib.sha256(f"{role}:{r.get('timestamp')}:{body}".encode()).hexdigest()
-            save(db, client, sid, pid, mid, stamp, role, body, title)
+            emit(db, client, sid, pid, mid, stamp, role, body, title)
     if not relevant:
         return
     db.execute(
@@ -259,7 +278,53 @@ def transcript(db, path, client, locate, indexed, scope):
     )
 
 
-def collect(db, root):
+def antigravity_logs(home, locate):
+    index = home / "conversation_summaries.db"
+    if not index.is_file():
+        return
+    with closing(source_db(index)) as db:
+        for sid, workspaces in db.execute(
+            "SELECT conversation_id,workspace_uris FROM conversation_summaries WHERE coalesce(parent_conversation_id,'')=''"
+        ):
+            if not isinstance(sid, str) or Path(sid).name != sid or sid in ("", ".", ".."):
+                continue
+            try:
+                entries = json.loads(workspaces or "[]")
+            except ValueError:
+                entries = workspaces.splitlines()
+            if isinstance(entries, str):
+                entries = [entries]
+            if not isinstance(entries, list):
+                continue
+            for entry in entries:
+                if not isinstance(entry, str):
+                    continue
+                uri = urlsplit(entry)
+                if uri.scheme == "file" and uri.netloc in ("", "localhost"):
+                    cwd = url2pathname(uri.path)
+                else:
+                    cwd = entry
+                if locate(cwd) is False:
+                    continue
+                folder = home / "brain" / sid / ".system_generated" / "logs"
+                path = folder / "transcript.jsonl"
+                if not path.is_file():
+                    path = folder / "transcript_full.jsonl"
+                if path.is_file() and not path.is_symlink():
+                    yield path, cwd, sid
+                break
+
+
+def collect(db, root, diagnostics=None, since=""):
+    if diagnostics is None:
+        diagnostics = {s: dict(inputs=0, older=False, errors=[]) for s in ("Codex", "Claude Code")}
+
+    def emit(db, client, sid, pid, mid, stamp, role, body, title):
+        if stamp and body and stamp.date().isoformat() < since:
+            diagnostics[client]["older"] = True
+            return
+        save(db, client, sid, pid, mid, stamp, role, body, title)
+
     db.execute("""CREATE TABLE IF NOT EXISTS chat_messages(event INTEGER REFERENCES events ON DELETE CASCADE,
             msg TEXT,stamp TEXT NOT NULL,role TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(event,msg))""")
     codex = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").expanduser()
@@ -280,23 +345,45 @@ def collect(db, root):
         return cache[cwd]
 
     indexed = set()
-    errors = []
-    try:
-        desktop(db, codex, locate, indexed)
-    except (sqlite3.Error, OSError, ValueError) as err:
-        errors.append("Codex 会话索引：" + str(err))
+    if "Codex" in diagnostics and all((codex / f).is_file() for f in ("state_5.sqlite", "thread_history_1.sqlite")):
+        diagnostics["Codex"]["inputs"] += 1
+        try:
+            desktop(db, codex, locate, indexed, emit, since)
+        except (sqlite3.Error, OSError, ValueError) as err:
+            diagnostics["Codex"]["errors"].append("Codex 会话索引：" + str(err))
+    workbuddy = Path(os.environ.get("WORKBUDDY_HOME") or Path.home() / ".workbuddy").expanduser()
     for folder, pattern, client in (
         (codex / "sessions", "**/*.jsonl", "Codex"),
         (codex / "archived_sessions", "**/*.jsonl", "Codex"),
         (claude / "projects", "*/*.jsonl", "Claude Code"),
+        (workbuddy / "projects", "*/*.jsonl", "WorkBuddy"),
+        (root / "个人助理" / "imports" / "doubao", "*.jsonl", "豆包工作"),
     ):
+        if client not in diagnostics:
+            continue
+        info = diagnostics[client]
         for path in folder.glob(pattern):
             if path.is_symlink():
                 continue
+            info["inputs"] += 1
             try:
-                transcript(db, path, client, locate, indexed, scope)
+                transcript(db, path, client, locate, indexed, scope, emit)
             except (OSError, ValueError) as err:
-                errors.append(f"{client} 会话 {path.name}：{err}")
+                info["errors"].append(f"{client} 会话 {path.name}：{err}")
+    if "Antigravity" in diagnostics:
+        info = diagnostics["Antigravity"]
+        gemini = Path(os.environ.get("GEMINI_HOME") or Path.home() / ".gemini").expanduser()
+        for name in ("antigravity", "antigravity-ide", "antigravity-cli"):
+            home = gemini / name
+            if not (home / "conversation_summaries.db").is_file():
+                continue
+            info["inputs"] += 1
+            try:
+                for path, cwd, sid in antigravity_logs(home, locate):
+                    transcript(db, path, "Antigravity", locate, indexed, scope + cwd, emit, cwd, sid)
+            except (OSError, ValueError, sqlite3.Error) as err:
+                info["errors"].append(f"Antigravity {name}：{err}")
+    errors = [err for info in diagnostics.values() for err in info["errors"]]
     refresh(db)
     return errors
 

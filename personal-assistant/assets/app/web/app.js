@@ -10,6 +10,7 @@ const tabs = {
   goals: "我的目标",
   projects: "项目总览",
   skills: "技能清单",
+  scans: "扫描状态",
 };
 const icons = {
   today: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
@@ -17,6 +18,7 @@ const icons = {
   goals: "M5 21V3 M5 4h14l-3 4 3 4H5",
   projects: "M3 7V4h7l2 3h9v13H3z",
   skills: "M3 4h6l3 2 3-2h6v15h-6l-3 2-3-2H3z M12 6v15",
+  scans: "M4 4h5 M4 4v5 M20 4h-5 M20 4v5 M4 20h5 M4 20v-5 M20 20h-5 M20 20v-5 M3 12h18",
 };
 const esc = (v) =>
   String(v ?? "").replace(
@@ -134,6 +136,7 @@ async function load(quiet = false) {
       query.set("reviews", "1");
       if (reviewMonth) query.set("review_month", reviewMonth);
     }
+    if (tab === "scans") query.set("scans", "1");
     const next = await api("/api/state?" + query);
     if (ticket !== reading) return;
     setSyncState("ok");
@@ -598,6 +601,23 @@ function skillsPage() {
   return title + `<section class="panel skills-list"><p>来源 · ${esc(inventory.source)}</p>${entries}</section>`;
 }
 
+function scansPage() {
+  const { sources, settings } = data.import_status;
+  const scope = settings.days ? `最近 ${settings.days} 天（含今天）` : "全部历史";
+  return heading("扫描状态", `导入范围 ${scope}`, iconButton("立即扫描", "scan", "", "primary")) +
+    `<section class="panel scan-status"><div class="panelhead"><h2>导入来源</h2>
+    <div class="actions">${iconButton("导入设置", "scan-config")}${iconButton("清除已导入的会话", "scan-clear")}</div>
+    </div>
+    <p class="meta">累计导入按来源计数。Git 统计提交，其余来源统计每个会话每天的记录。</p>
+    <ul class="rows">${sources.map(source => `<li><div class="grow">
+      <div class="scan-source"><strong>${esc(source.source)}</strong><span>${source.enabled ? "已开启" : "已暂停"}</span><b>${source.count} 条</b></div>
+      <p class="meta">上次成功扫描 ${esc(source.last_success?.slice(0, 19).replace("T", " ") || "尚无")}</p>
+      <p>${esc(source.reason)}</p>
+    </div></li>`).join("")}</ul>
+    <p class="meta">豆包工作使用手动准备的 JSONL，放入个人助理目录的 <code>imports/doubao/</code>。</p>
+    </section>`;
+}
+
 function render() {
   // 轮询重绘前记录焦点与滚动位置，避免打断用户操作
   const active = document.activeElement;
@@ -627,6 +647,7 @@ function render() {
       goals: goalsPage,
       projects: projectsPage,
       skills: skillsPage,
+      scans: scansPage,
     }[tab]();
   document.title = tabs[tab] + " · " + productName;
   for (const [id, open] of Object.entries(reviewOpen)) {
@@ -699,7 +720,18 @@ function openForm(action, id, tasks = []) {
       ],
       "",
     ) + select("关联项目", "project", [["", "无"], ...projectOptions], "");
-  if (action === "chat-link" || action === "chat-record") {
+  if (action === "scan-config" || action === "scan-clear") {
+    const clearing = action === "scan-clear";
+    title = clearing ? "清除已导入的会话" : "导入设置";
+    op = action;
+    const sources = data.import_status.sources.filter(source => !clearing || source.source !== "Git");
+    fields = `<p>${clearing ? "清除会删除助理保存的会话和摘要，并暂停所选来源。原始日志和已确认成果会保留。" : "保存后立即扫描。回看范围适用于后续导入，已导入记录可继续查看。"}</p>` +
+      `<fieldset class="scan-source-options"><legend>选择来源</legend>${sources.map(source =>
+        `<label><input type="checkbox" name="source" value="${esc(source.source)}" ${!clearing && source.enabled ? "checked" : ""}> ${esc(source.source)}</label>`).join("")}</fieldset>` +
+      (clearing
+        ? '<label class="scan-confirm"><input name="confirmed" type="checkbox" required> 我确认清除所选来源的已导入会话</label>'
+        : field("回看天数（0 表示全部）", "days", data.import_status.settings.days, "number", true));
+  } else if (action === "chat-link" || action === "chat-record") {
     const chat = data.events.find((event) => event.id === id);
     const linking = action === "chat-link";
     title = linking ? "关联任务" : "从会话记录成果";
@@ -802,6 +834,11 @@ function openForm(action, id, tasks = []) {
   $("#dialogTitle").textContent = title;
   $("#fields").innerHTML = fields;
   if (action === "chat-link") editor.elements.task.required = true;
+  if (action === "scan-config") {
+    editor.elements.days.min = 0;
+    editor.elements.days.max = 3650;
+    editor.elements.days.step = 1;
+  }
   $("#formError").textContent = "";
   dialog.showModal();
 }
@@ -845,11 +882,20 @@ editor.onsubmit = async (e) => {
   b.setAttribute("aria-busy", "true");
   b.textContent = "保存中…";
   try {
-    await api("/api/apply", { op: ctx.op, data: v });
+    let message = "已保存";
+    if (ctx.op === "scan-config") {
+      const result = await api("/api/scan/settings", { sources: f.getAll("source"), days: Number(v.days) });
+      if (result.scan_errors.length) message = "设置已保存，部分扫描遇到问题";
+    } else if (ctx.op === "scan-clear") {
+      const result = await api("/api/scan/clear", { sources: f.getAll("source"), confirmed: f.has("confirmed") });
+      message = `已清除 ${result.removed} 条会话记录，所选来源已暂停`;
+    } else {
+      await api("/api/apply", { op: ctx.op, data: v });
+    }
     dialog.close();
     focusHeading = true;
     await load();
-    notice("已保存");
+    notice(message);
   } catch (e) {
     if (/版本|更新|过期|version|stale/i.test(e.message)) {
       // 版本冲突：旧表单已失效，关闭后提示重新打开

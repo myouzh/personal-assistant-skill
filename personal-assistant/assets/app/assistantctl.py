@@ -19,11 +19,13 @@ from chat_summary import set_note
 from conversations import conversation
 from core import connect, day, mutate, rollover_tasks, SCHEMA, snapshot, today, view, write_home
 from scan import linked_path, scan
+import scan_status
+from datetime import date
 from skill_inventory import sync_inventory
 
 HERE = Path(__file__).resolve().parent
 PORT = 8765
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 PACKAGE = (
     "assistantctl.py",
     "assistantctl",
@@ -31,6 +33,7 @@ PACKAGE = (
     "core.py",
     "reviews.py",
     "scan.py",
+    "scan_status.py",
     "skill_inventory.py",
     "conversations.py",
     "chat_summary.py",
@@ -144,7 +147,20 @@ def rescan(home):
         return scan(db, root_path(db, home))
 
 
-def read_state(home, when, year, include_reviews=False, review_month=None):
+def import_settings(home, data):
+    with write_home(home) as db:
+        scan_status.configure(db, data)
+    return {"scan_errors": rescan(home)}
+
+
+def clear_imported(home, data):
+    if data.get("confirmed") is not True:
+        raise ValueError("请确认清除所选来源已导入的会话")
+    with write_home(home) as db:
+        return {"removed": scan_status.clear_conversations(db, data.get("sources"), date.fromisoformat(today()))}
+
+
+def read_state(home, when, year, include_reviews=False, review_month=None, include_scans=False):
     with closing(connect(home)) as db:
         current = today()
         if db.execute("SELECT 1 FROM tasks WHERE status='open' AND scheduled<? LIMIT 1", (current,)).fetchone():
@@ -152,6 +168,8 @@ def read_state(home, when, year, include_reviews=False, review_month=None):
                 rollover_tasks(writable, current)
         db.execute("BEGIN")
         result = view(db, when, year, include_reviews, review_month)
+        if include_scans:
+            result["import_status"] = scan_status.view(db)
         result["scan_errors"] = json.loads(
             (db.execute("SELECT value FROM config WHERE key='scan_errors'").fetchone() or ["[]"])[0]
         )

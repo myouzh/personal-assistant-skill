@@ -4,6 +4,8 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from contextlib import closing
+from datetime import date, datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -11,7 +13,10 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from chat_summary import refresh, set_note
 from conversations import collect, conversation, save, timestamp
-from core import SCHEMA, connect, view
+from core import SCHEMA, ZONE, connect, mutate, view
+from reviews import refresh_reviews
+from scan import scan as scan_workspace
+import scan_status
 
 
 class ConversationTest(unittest.TestCase):
@@ -44,6 +49,75 @@ class ConversationTest(unittest.TestCase):
         self.assertEqual(collect(self.db, self.root), [])
         self.db.commit()
         return self.db.execute("select count(*) from chat_messages").fetchone()[0]
+
+    def test_status_filters_and_clears_provider_conversations(self):
+        base = self.root.parent
+        workbuddy, gemini = base / "workbuddy", base / "gemini"
+        env = patch.dict(os.environ, {"WORKBUDDY_HOME": str(workbuddy), "GEMINI_HOME": str(gemini)})
+        env.start()
+        self.addCleanup(env.stop)
+        project = self.root / "游戏"
+        project.mkdir()
+        current = datetime.now(ZONE)
+        day = current.date().isoformat()
+
+        def log(path, messages):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("".join(json.dumps(m, ensure_ascii=False) + "\n" for m in messages),
+                            encoding="utf-8")
+
+        def message(sid, time, text, cwd=project):
+            return dict(type="message", role="user", sessionId=sid, timestamp=time,
+                        cwd=str(cwd), content=text)
+
+        work_log = workbuddy / "projects" / "scope" / "new.jsonl"
+        log(work_log, [message("wb-live", current.isoformat(), "工作记录"),
+                       message("wb-old", "2020-01-01T08:00:00+08:00", "过去记录")])
+        log(work_log.with_name("outside.jsonl"),
+            [message("wb-outside", current.isoformat(), "其他工作区", base)])
+        doubao = self.home / "imports" / "doubao" / "demo.jsonl"
+        log(doubao, [message("db-live", current.isoformat(), "豆包示例")])
+        antigravity = gemini / "antigravity"
+        transcript = antigravity / "brain" / "ag-live" / ".system_generated" / "logs" / "transcript.jsonl"
+        log(transcript, [dict(type="USER_INPUT", step_index=1, created_at=current.isoformat(), content="地图进展")])
+        with closing(sqlite3.connect(antigravity / "conversation_summaries.db")) as meta:
+            with meta:
+                meta.execute("""CREATE TABLE conversation_summaries(
+                    conversation_id, workspace_uris, parent_conversation_id)""")
+                meta.execute("INSERT INTO conversation_summaries VALUES (?,?,NULL)",
+                             ("ag-live", json.dumps([project.as_uri()])))
+        log(self.cx / "sessions" / "old.jsonl", [
+            dict(type="session_meta", payload=dict(id="cx-old", cwd=str(project))),
+            dict(type="response_item", payload=dict(type="message", role="user",
+                 content=[dict(type="input_text", text="过去的 Codex")]), timestamp="2020-01-01T08:00:00+08:00"),
+        ])
+        self.assertEqual(scan_status.settings(self.db)["sources"], ["Git", "Codex", "Claude Code"])
+        scan_status.configure(self.db, dict(sources=list(scan_status.SOURCES), days=1))
+        self.assertEqual(scan_workspace(self.db, self.root), [])
+        self.assertEqual(scan_workspace(self.db, self.root), [])
+        status = {s["source"]: s for s in scan_status.view(self.db)["sources"]}
+        self.assertIn("超出回看", status["Codex"]["reason"])
+        self.assertIn("未找到", status["Claude Code"]["reason"])
+        self.assertIn("未找到 Git", status["Git"]["reason"])
+        for source in ("Antigravity", "WorkBuddy", "豆包工作"):
+            self.assertEqual(status[source]["count"], 1)
+            self.assertTrue(status[source]["last_success"])
+        chat = self.db.execute("SELECT id FROM events WHERE key GLOB 'chat:WorkBuddy:*'").fetchone()[0]
+        result = mutate(self.db, "chat-record", dict(conversation=chat, title="已确认成果"))
+        from datetime import timedelta
+        refresh_reviews(self.db, current + timedelta(days=7))
+        self.assertEqual(scan_status.clear_conversations(self.db, ["WorkBuddy"], date.fromisoformat(day)), 1)
+        self.assertTrue(work_log.is_file())
+        self.assertEqual(scan_workspace(self.db, self.root), [])
+        self.assertEqual(scan_status.counts(self.db, "WorkBuddy"), 0)
+        self.assertEqual(self.db.execute("SELECT title FROM events WHERE id=?", (result,)).fetchone()[0], "已确认成果")
+        self.assertEqual(self.db.execute("SELECT source FROM sources WHERE event=?", (result,)).fetchone()[0],
+                         "会话来源已清除")
+        self.assertNotIn("工作记录", "".join(r[0] for r in self.db.execute("SELECT report FROM reviews")))
+        scan_status.configure(self.db, dict(sources=["WorkBuddy"], days=0))
+        self.assertEqual(scan_workspace(self.db, self.root), [])
+        self.assertEqual(scan_status.counts(self.db, "WorkBuddy"), 2)
+        self.assertEqual(scan_status.counts(self.db, "Antigravity"), 1)
 
     def test_logs_midnight_scope_partial_and_repeat(self):
         log = self.cx / "sessions" / "test.jsonl"
