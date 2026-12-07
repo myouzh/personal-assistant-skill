@@ -13,7 +13,7 @@
 
 </div>
 
-**Contents** · [What it does](#what-it-does) · [Quick start](#quick-start) · [Platforms](#supported-platforms) · [Agents](#supported-agents) · [Data and handoff](#data-and-handoff) · [Repository layout](#repository-layout)
+**Contents** · [What it does](#what-it-does) · [Dashboard preview](#dashboard-preview) · [Quick start](#quick-start) · [Platforms](#supported-platforms) · [Agents](#supported-agents) · [Data and handoff](#data-and-handoff) · [Repository layout](#repository-layout)
 
 ## What it does
 
@@ -26,6 +26,18 @@ Personal Assistant is a local dashboard for tracking what you want to achieve, w
 | **Calendar · 工作日历** | Inspect tasks and activity by date. Read daily AI conversation summaries, weekly reviews, and year-end reports. |
 | **Projects · 项目总览** | See project status, results, blockers, next steps, folder size, last filesystem modification, and last recorded activity. |
 | **Skills · 技能清单** | Find installed skill entry points and compare same-name skill descriptions across local clients. |
+
+## Dashboard preview
+
+These screenshots show the running dashboard populated with fictional projects, tasks, and activity.
+
+**Today** · See the week's schedule, today's tasks, and suggested next steps based on goals.
+
+![Today dashboard with sample tasks, goal recommendations, and an annual activity heatmap](docs/images/today.png)
+
+**Calendar** · Select a date to review its tasks, results, and AI conversation summaries.
+
+![Calendar with an annual activity heatmap and tasks and activity for a selected date](docs/images/calendar.png)
 
 ## Quick start
 
