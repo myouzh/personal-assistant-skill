@@ -1,4 +1,21 @@
-# 私人助理
+<div align="center">
+
+# 私人助理 · 本地项目与目标看板
+
+**在本机管理项目进度、个人目标和每日任务，让网页与 Agent 使用同一份工作记录。**
+
+![Agent Skill](https://img.shields.io/badge/type-Agent%20Skill-0e7c56)
+![Local dashboard](https://img.shields.io/badge/dashboard-local-0e7c56)
+![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-0e7c56)
+![SQLite](https://img.shields.io/badge/storage-SQLite-0e7c56)
+
+[English](README.en.md) · [下载 ZIP](https://github.com/myouzh/personal-assistant-skill/archive/refs/heads/main.zip)
+
+</div>
+
+**目录** · [它做什么](#它做什么) · [快速开始](#快速开始) · [支持的平台](#支持的平台) · [支持的 Agent](#支持的-agent) · [数据与交接](#数据与交接) · [仓库结构](#仓库结构)
+
+## 它做什么
 
 把本地项目进度、个人目标和每日任务放到同一张看板。第一次使用时，Skill 会先说明它采集什么、能帮你做什么，再请你选择一个 Git 仓库或包含多个项目的目录。之后你可以在网页上排任务，也可以让本地 Agent 读取同一份状态、记录成果和调整计划。
 
@@ -12,36 +29,15 @@
 | **项目总览** | 查看项目阶段、最近成果、阻塞和下一步，以及文件夹大小、文件最近修改时间与最近工作活动日期。 |
 | **技能清单** | 查看本机安装的技能和共用的 `SKILL.md` 入口，辨别各客户端同名说明的差异。 |
 
-## 支持的平台
+## 快速开始
 
-| 平台 | 运行方式 | 验证范围 |
-| --- | --- | --- |
-| **macOS** | Python 3.9+、Git 和现代浏览器。可用终端启动，也可双击 `打开个人助理.command`。 | 已验证全新安装、中文及空格路径、单仓库和多项目目录、重复初始化和五个网页入口。 |
-| **Windows** | Python 3.9+、Git for Windows 和现代浏览器。可用 PowerShell 启动，也可双击 `打开个人助理.cmd`。 | 提供 Windows 启动脚本和登录自启命令，尚待 Windows 实机验证。 |
-| **Linux** | Python CLI 可作为尝试入口。 | 尚未做端到端验证，登录自启仅实现了 macOS 和 Windows 两种入口。 |
-
-看板使用 Python 标准库和 SQLite，无需安装 Python 第三方包。Agent 调用模型时按各客户端自身的环境运行。看板默认监听本机 `127.0.0.1`。
-
-## 支持的 Agent
-
-| Agent | 使用方式 | 会话同步 |
-| --- | --- | --- |
-| **Codex（本地）** | 将完整的 `personal-assistant/` 放到 `~/.agents/skills/`，调用 `$personal-assistant`。 [Codex Skills 文档](https://developers.openai.com/codex/skills) | 读取本机 Codex 会话索引和会话日志，按选定项目范围导入可见消息。 |
-| **Claude Code（本地）** | 将完整的 `personal-assistant/` 放到 `~/.claude/skills/`，调用 `/personal-assistant`。 [Claude Code Skills 文档](https://code.claude.com/docs/en/skills) | 读取本机 Claude Code 会话日志，按选定项目范围导入可见消息。 |
-| **Cursor、Gemini CLI、WorkBuddy、CodeBuddy 或其他本地 Agent** | 能访问项目文件和运行本机命令时，可显式读取 Skill 或已安装工作区中的 `个人助理/AGENTS.md`，通过同一 CLI 协作。 | 技能清单可读取这些客户端的本机技能目录，原生 Skill 调用和会话导入尚未验证。 |
-| **远程或云端 Agent** | 需要实际访问同一安装目录并能运行其 CLI。 | 本机路径和会话文件需要由运行环境提供。 |
-
-可见会话来源限于 Codex 和 Claude Code 当前支持的本地格式。工具输出和内部推理不进入摘要。各客户端的 Skill 发现、工具权限和登录状态由客户端管理。
-
-## 安装与首次使用
-
-1. 在 GitHub 下载或克隆本仓库。当前为私有仓库，下载者需要仓库访问权限。
+1. 从 GitHub 下载并解压源码 ZIP，或用 Git 克隆公开仓库。 [下载 ZIP](https://github.com/myouzh/personal-assistant-skill/archive/refs/heads/main.zip)
 
    ```sh
    git clone https://github.com/myouzh/personal-assistant-skill.git
    ```
 
-2. 按上表把整个 `personal-assistant/` 放入对应客户端的技能目录。请一并复制 `assets/app/`，其中包含看板程序。新开会话后调用 Skill，例如在 Codex 中输入：
+2. 按下方的 [Agent 安装表](#支持的-agent) 把整个 `personal-assistant/` 放入对应客户端的技能目录。请一并复制 `assets/app/`，其中包含看板程序。新开会话后调用 Skill，例如在 Codex 中输入：
 
    > $personal-assistant 帮我初始化私人助理，先告诉我怎么用，再让我选项目。
 
@@ -68,6 +64,27 @@ py -3 'D:\Projects\my-repo\个人助理\assistantctl.py' serve --open
 ```
 
 端口已占用时，在 `serve --open` 后加上 `--port 8766`，并使用输出的网址。手动启动的服务可在终端按 Ctrl+C 停止。服务运行时每约一分钟扫描一次，「扫描目录」可手动刷新。
+
+## 支持的平台
+
+| 平台 | 运行方式 | 验证范围 |
+| --- | --- | --- |
+| **macOS** | Python 3.9+、Git 和现代浏览器。可用终端启动，也可双击 `打开个人助理.command`。 | 已验证全新安装、中文及空格路径、单仓库和多项目目录、重复初始化和五个网页入口。 |
+| **Windows** | Python 3.9+、Git for Windows 和现代浏览器。可用 PowerShell 启动，也可双击 `打开个人助理.cmd`。 | 提供 Windows 启动脚本和登录自启命令，尚待 Windows 实机验证。 |
+| **Linux** | Python CLI 可作为尝试入口。 | 尚未做端到端验证，登录自启仅实现了 macOS 和 Windows 两种入口。 |
+
+看板使用 Python 标准库和 SQLite，无需安装 Python 第三方包。Agent 调用模型时按各客户端自身的环境运行。看板默认监听本机 `127.0.0.1`。
+
+## 支持的 Agent
+
+| Agent | 使用方式 | 会话同步 |
+| --- | --- | --- |
+| **Codex（本地）** | 将完整的 `personal-assistant/` 放到 `~/.agents/skills/`，调用 `$personal-assistant`。 [Codex Skills 文档](https://developers.openai.com/codex/skills) | 读取本机 Codex 会话索引和会话日志，按选定项目范围导入可见消息。 |
+| **Claude Code（本地）** | 将完整的 `personal-assistant/` 放到 `~/.claude/skills/`，调用 `/personal-assistant`。 [Claude Code Skills 文档](https://code.claude.com/docs/en/skills) | 读取本机 Claude Code 会话日志，按选定项目范围导入可见消息。 |
+| **Cursor、Gemini CLI、WorkBuddy、CodeBuddy 或其他本地 Agent** | 能访问项目文件和运行本机命令时，可显式读取 Skill 或已安装工作区中的 `个人助理/AGENTS.md`，通过同一 CLI 协作。 | 技能清单可读取这些客户端的本机技能目录，原生 Skill 调用和会话导入尚未验证。 |
+| **远程或云端 Agent** | 需要实际访问同一安装目录并能运行其 CLI。 | 本机路径和会话文件需要由运行环境提供。 |
+
+可见会话来源限于 Codex 和 Claude Code 当前支持的本地格式。工具输出和内部推理不进入摘要。各客户端的 Skill 发现、工具权限和登录状态由客户端管理。
 
 ## 数据与交接
 
