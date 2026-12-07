@@ -58,6 +58,7 @@ let tab = "today",
   messageTimer,
   focusHeading = false,
   focusActivity = false,
+  focusEvent = null,
   pendingRender = false,
   lastInput = 0;
 const linked = (list, id, field) =>
@@ -98,6 +99,7 @@ function route() {
       : "";
   year = date ? Number(date.slice(0, 4)) : 0;
   focusActivity = Boolean(date && q.get("focus") === "activity");
+  focusEvent = tab === "calendar" && /^\d+$/.test(q.get("event") || "") ? q.get("event") : null;
   load();
 }
 function nav(t, d) {
@@ -229,16 +231,29 @@ function taskList() {
     );
   return `<ul class="rows">${data.tasks.map((t) => `<li><span class="check ${t.outcome}">${checkGlyph(t.outcome)}</span><div class="grow"><strong>${esc(t.title)}</strong><div class="meta">${tags(t.goal, t.project)}${taskStatus(t)}</div></div>${t.outcome === "open" ? `<div class="actions">${iconButton("完成", "done", t.id)}${iconButton("改期", "move", t.id)}</div>` : ""}</li>`).join("")}</ul>`;
 }
+function activityLink(day, id, label) {
+  return `<a href="#tab=calendar&amp;day=${esc(day)}&amp;event=${esc(id)}" data-review-date>${esc(label)}</a>`;
+}
 function eventList() {
   if (!data.events.length)
     return empty(
       "当天还没有记录，可补记调研、沟通或其他成果。",
       iconButton("记录成果", "record"),
     );
-  return `<ul class="rows">${data.events.map(e=>{
-    const meta=`<div class="meta"><b>${esc(e.kind)}</b>${tags(e.goal,e.project)}</div>`;
-    if(e.kind==="AI 会话") return `<li><div class="grow">${meta}<p class="chat-summary">${esc(e.summary || e.title)}</p></div></li>`;
-    return `<li><div class="grow">${meta}<strong>${esc(e.title)}</strong><details><summary>查看来源（${e.sources.length}）</summary>${e.sources.map(s=>`<code>${esc(s)}</code>`).join("")}</details></div></li>`;
+  return `<ul class="rows">${data.events.map((e) => {
+    const meta = `<div class="meta"><b>${esc(e.kind)}</b>${tags(e.goal, e.project)}</div>`;
+    const start = `<li id="activity-${e.id}" tabindex="-1"><div class="grow">${meta}`;
+    if (e.kind === "AI 会话") {
+      const tasks = e.linked_tasks.map((t) =>
+        `<a href="#tab=calendar&amp;day=${esc(t.scheduled)}">${esc(t.title)}</a>`).join(" · ");
+      const results = e.linked_results.map((r) => activityLink(r.day, r.id, r.title)).join(" · ");
+      return start + `<p class="chat-summary">${esc(e.summary || e.title)}</p>
+        ${tasks ? `<p class="meta">关联任务 ${tasks}</p>` : ""}
+        ${results ? `<p class="meta">已记录成果 ${results}</p>` : ""}
+        <div class="actions chat-actions">${iconButton("关联任务", "chat-link", e.id)}${iconButton("记为成果", "chat-record", e.id)}</div></div></li>`;
+    }
+    const source = e.conversation ? activityLink(e.conversation.day, e.conversation.id, "查看关联会话") : "";
+    return start + `<strong>${esc(e.title)}</strong><details><summary>查看来源（${e.sources.length}）</summary>${source}${e.sources.map((item) => `<code>${esc(item)}</code>`).join("")}</details></div></li>`;
   }).join("")}</ul>`;
 }
 function weekStrip() {
@@ -352,7 +367,7 @@ const activityLayout = new ResizeObserver(([{ target: table }]) => {
   }
 });
 const reviewMetrics = [
-  ["total", "活动"], ["completed", "完成任务"], ["projects", "涉及项目"], ["moved", "改期"],
+  ["total", "活动"], ["completed", "完成任务"], ["projects", "涉及项目"], ["moved", "手动改期"], ["deferred", "自动顺延"],
 ];
 const deltaText = (n) => n === 0 ? "持平" : `${n > 0 ? "+" : "−"}${Math.abs(n)}`;
 function weeklyAnalysis(comparison, month) {
@@ -373,7 +388,7 @@ function annualAnalysis(analysis, report) {
   const { comparisons, projects, positives, gaps, featured, evidence_projects, gap_projects } = analysis;
   const latest = comparisons[0];
   const partial = report.through !== report.end;
-  const available = (row) => Boolean(row.total || row.completed || row.moved);
+  const available = (row) => Boolean(row.total || row.completed || row.moved || row.deferred);
   const metrics = [
     ...reviewMetrics, ["days", "活跃天数"], ["成果", "成果"], ["提交", "提交"],
     ["AI 会话", "AI 会话"], ["工作记录", "工作记录"], ["文件", "文件活动"],
@@ -428,7 +443,7 @@ function reviewReport(report, analysis = "", collecting = false) {
   const status = {live: "进行中", closing: "已生成，仍会纳入当天活动", archived: "已归档", past: "根据历史活动回看"};
   const counts = Object.entries(report.counts).map(([kind, count]) => `${kind} ${count}`).join(" · ");
   const overview = `<p class="review-period">${esc(report.start)} 至 ${esc(report.end)} · ${status[report.status]}</p>
-    <p>${report.total} 条活动，${report.completed} 项任务完成，${report.moved} 次改期。${report.status === "live" ? " 统计至 " + esc(report.through) + "。" : ""}</p>
+    <p>${report.total} 条活动，${report.completed} 项任务完成，${report.moved} 次手动改期，${report.deferred ?? 0} 次自动顺延。${report.status === "live" ? " 统计至 " + esc(report.through) + "。" : ""}</p>
     ${counts ? `<p class="review-criterion">${esc(counts)}</p>` : ""}`;
   if (collecting) return overview + `<p class="review-criterion">预计 ${esc(report.end)} 20:00（上海时间）生成。</p>`;
   const goalNotes = report.goals.map((g) => `<article class="review-goal">
@@ -625,6 +640,16 @@ function render() {
   // 还原滚动位置
   const nextScroller = $(".heat-scroll");
   if (nextScroller) nextScroller.scrollLeft = scrollLeft;
+  if (focusEvent) {
+    const event = document.getElementById("activity-" + focusEvent);
+    focusEvent = null;
+    if (event) {
+      focusHeading = false;
+      event.focus();
+      event.scrollIntoView({ block: "center", behavior: reduced ? "instant" : "smooth" });
+      return;
+    }
+  }
   if (focusActivity) {
     focusActivity = false;
     const cell = $(".heat .cell.chosen");
@@ -654,7 +679,7 @@ function field(label, name, val = "", type = "text", req = false) {
 function select(label, name, options, val, multiple = false) {
   return `<label>${esc(label)}<select name="${name}" ${multiple ? 'multiple size="4"' : ""}>${options.map(([k, v]) => `<option value="${esc(k)}" ${(Array.isArray(val) ? val.map(String).includes(String(k)) : String(k) === String(val ?? "")) ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`;
 }
-function openForm(action, id) {
+function openForm(action, id, tasks = []) {
   let title = "",
     fields = "",
     op = "",
@@ -674,7 +699,24 @@ function openForm(action, id) {
       ],
       "",
     ) + select("关联项目", "project", [["", "无"], ...projectOptions], "");
-  if (action === "goal") {
+  if (action === "chat-link" || action === "chat-record") {
+    const chat = data.events.find((event) => event.id === id);
+    const linking = action === "chat-link";
+    title = linking ? "关联任务" : "从会话记录成果";
+    op = action;
+    const options = tasks.map((task) => [
+      task.id,
+      [task.title, task.goal, task.scheduled, task.status === "done" ? "已完成" : ""].filter(Boolean).join(" · "),
+    ]);
+    const selected = !linking && chat.linked_tasks.length === 1 ? chat.linked_tasks[0].id : "";
+    fields = `<p>${esc(chat.summary || chat.title)}</p><input type="hidden" name="conversation" value="${id}">` +
+      select("任务", "task", [["", linking ? "请选择任务" : "独立成果"], ...options], selected);
+    if (!linking) {
+      fields += field("实际成果", "title", "", "text", true) +
+        field("成果日期", "day", chat.day, "date", true) +
+        select("目标（独立成果可选）", "goal", [["", "无"], ...data.goals.map(g => [g.id, g.title])], "");
+    }
+  } else if (action === "goal") {
     item = data.goals.find((g) => g.id === id) || {};
     title = id ? "编辑目标" : "新建目标";
     op = id ? "goal-edit" : "goal-add";
@@ -759,6 +801,7 @@ function openForm(action, id) {
   };
   $("#dialogTitle").textContent = title;
   $("#fields").innerHTML = fields;
+  if (action === "chat-link") editor.elements.task.required = true;
   $("#formError").textContent = "";
   dialog.showModal();
 }
@@ -789,7 +832,7 @@ editor.onsubmit = async (e) => {
     delete v.milestone_title;
     delete v.milestone_day;
   }
-  for (const k of ["project", "goal", "priority"])
+  for (const k of ["project", "goal", "priority", "conversation", "task"])
     if (k in v) v[k] = v[k] ? Number(v[k]) : null;
   v.request_id = ctx.requestId;
   if (ctx.id) {
@@ -875,6 +918,11 @@ async function act(a, id) {
     });
     await load();
     return notice("已排入今天");
+  }
+  if (a === "chat-link" || a === "chat-record") {
+    const tasks = await api("/api/conversation-tasks");
+    if (a === "chat-link" && !tasks.length) return notice("先添加一项任务，再关联会话");
+    return openForm(a, Number(id), tasks);
   }
   openForm(a, Number(id) || null);
 }

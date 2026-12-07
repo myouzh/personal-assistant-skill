@@ -23,7 +23,7 @@ Personal Assistant is a local dashboard for tracking what you want to achieve, w
 | --- | --- |
 | **Today · 今日工作台** | Review tasks and activity. Pick recommendations ranked by goal priority or move an existing task to today. Unfinished overdue tasks roll forward to today, with the number of days shown. |
 | **Goals · 我的目标** | Set completion criteria, priorities, deadlines, next steps, and milestones. |
-| **Calendar · 工作日历** | Inspect tasks and activity by date. Read daily AI conversation summaries, weekly reviews, and year-end reports. |
+| **Calendar · 工作日历** | Inspect tasks and activity by date. Link AI conversation summaries to tasks and record verified outcomes. Weekly reviews distinguish manual rescheduling from automatic deferrals. |
 | **Projects · 项目总览** | See project status, results, blockers, next steps, folder size, last filesystem modification, and last recorded activity. |
 | **Skills · 技能清单** | Find installed skill entry points and compare same-name skill descriptions across local clients. |
 
@@ -74,6 +74,16 @@ py -3 'D:\Projects\my-repo\个人助理\assistantctl.py' serve --open
 ```
 
 If the default port is in use, add `--port 8766` to the start command and open the URL it prints. Press Ctrl+C in the terminal to stop the service. While it is running, the assistant scans about once a minute. **扫描目录** runs a scan on demand.
+
+### Upgrade an existing installation
+
+Stop the dashboard, then run the new skill bundle against the original project root:
+
+```sh
+python3 personal-assistant/assets/app/assistantctl.py upgrade --root "/path/to/original-project"
+```
+
+On Windows use `py -3` or your available Python command. The upgrade backs up replaced files and a SQLite snapshot to the installation's `backups/` directory. The active database stays in place. Restart using the existing launcher and confirm the version with `assistantctl --version`.
 
 ## Supported platforms
 

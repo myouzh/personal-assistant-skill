@@ -1,3 +1,5 @@
+from contextlib import closing
+
 import json
 import logging
 import sqlite3
@@ -9,7 +11,7 @@ from urllib.request import urlopen
 
 from assistantctl import apply, read_state, rescan
 from conversations import conversation
-from core import Conflict, today
+from core import Conflict, connect, rows, today
 
 ASSETS = {
     "/": ("index.html", "text/html"),
@@ -64,6 +66,12 @@ def serve(home, port, open_page):
                     return self.send(200, (home / "web" / file).read_bytes(), kind)
                 if params.path == "/api/health":
                     return self.send(200, {"home": str(home)})
+                if params.path == "/api/conversation-tasks":
+                    with closing(connect(home)) as db:
+                        tasks = rows(db, """SELECT t.id,t.title,t.scheduled,t.status,g.title goal
+                            FROM tasks t LEFT JOIN goals g ON g.id=t.goal
+                            ORDER BY t.status='done',t.scheduled DESC,t.id DESC""")
+                    return self.send(200, tasks)
                 if params.path == "/api/conversation":
                     return self.send(200, conversation(home, int(query.get("id", ["0"])[0])))
                 if params.path == "/api/state":

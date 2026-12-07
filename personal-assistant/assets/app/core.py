@@ -76,6 +76,10 @@ CREATE TABLE IF NOT EXISTS chat_digest(event INTEGER PRIMARY KEY REFERENCES even
  canonical INTEGER NOT NULL,summary TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS chat_notes(event INTEGER PRIMARY KEY REFERENCES events ON DELETE CASCADE,
  through INTEGER NOT NULL,summary TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS chat_tasks(chat TEXT NOT NULL,task INTEGER REFERENCES tasks(id) ON DELETE CASCADE,
+ PRIMARY KEY(chat,task));
+CREATE TABLE IF NOT EXISTS chat_results(result INTEGER PRIMARY KEY REFERENCES events(id) ON DELETE CASCADE,
+ chat TEXT NOT NULL,task INTEGER REFERENCES tasks(id) ON DELETE SET NULL);
 CREATE TRIGGER IF NOT EXISTS forget_chat_representative AFTER DELETE ON events WHEN OLD.kind='AI 会话'
  BEGIN DELETE FROM chat_digest WHERE canonical=OLD.id; END;
 CREATE VIEW IF NOT EXISTS daily_activity AS SELECT e.*,d.summary FROM events e LEFT JOIN chat_digest d ON e.id=d.event
@@ -99,7 +103,7 @@ def connect(home):
     # Upgrade existing installations before their first read or automatic scan.
     if db.execute(
         """SELECT 1 FROM sqlite_master WHERE name='events' AND
-           (SELECT count(*) FROM sqlite_master WHERE name IN ('daily_activity','reviews','project_folders')) < 3"""
+           (SELECT count(*) FROM sqlite_master WHERE name IN ('daily_activity','reviews','project_folders','chat_tasks','chat_results')) < 5"""
     ).fetchone():
         db.executescript(SCHEMA)
     return db
@@ -149,6 +153,21 @@ def evidence(db, start, end):
                 "SELECT source FROM sources WHERE event=? ORDER BY source", (e["id"],)
             )
         ]
+        if e["kind"] == "AI 会话":
+            e["linked_tasks"] = rows(db, """SELECT DISTINCT t.id,t.title,t.scheduled,t.status
+                FROM chat_tasks l JOIN tasks t ON t.id=l.task
+                JOIN events c ON c.key=l.chat LEFT JOIN chat_digest d ON d.event=c.id
+                WHERE COALESCE(d.canonical,c.id)=? ORDER BY t.scheduled,t.id""", (e["id"],))
+            e["linked_results"] = rows(db, """SELECT r.id,r.title,r.day FROM chat_results l
+                JOIN events r ON r.id=l.result JOIN events c ON c.key=l.chat
+                LEFT JOIN chat_digest d ON d.event=c.id
+                WHERE COALESCE(d.canonical,c.id)=? ORDER BY r.day,r.id""", (e["id"],))
+        elif e["kind"] == "成果":
+            link = db.execute("""SELECT c.day,COALESCE(d.canonical,c.id) id
+                FROM chat_results l JOIN events c ON c.key=l.chat
+                LEFT JOIN chat_digest d ON d.event=c.id WHERE l.result=?""", (e["id"],)).fetchone()
+            if link:
+                e["conversation"] = dict(link)
     return result
 
 
@@ -392,6 +411,25 @@ def mutate(db, op, data):
                     (title, t["project"]),
                 )
         return tid
+    if op in ("chat-link", "chat-record"):
+        chat = selected(db, "events", data.get("conversation"))
+        if chat["kind"] != "AI 会话":
+            raise ValueError("请选择一条 AI 会话")
+        task_id = data.get("task")
+        task = selected(db, "tasks", task_id) if task_id is not None or op == "chat-link" else None
+        if task:
+            db.execute("INSERT OR IGNORE INTO chat_tasks VALUES(?,?)", (chat["key"], task["id"]))
+        if op == "chat-link":
+            return task["id"]
+        result = mutate(db, "record", {
+            "title": data.get("title"),
+            "day": data.get("day", chat["day"]),
+            "goal": task["goal"] if task else data.get("goal"),
+            "project": (task["project"] if task else None) or chat["project"],
+            "source": f"AI 会话 · {chat['title']}",
+        })
+        db.execute("INSERT INTO chat_results VALUES(?,?,?)", (result, chat["key"], task_id))
+        return result
     if op == "record":
         import uuid
 

@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import socket
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -178,6 +179,74 @@ class WorkbenchTest(unittest.TestCase):
         self.change("task-done", id=carried, version=current["version"], day=DAY)
         self.assertEqual(self.state()["tasks"][0]["outcome"], "done")
         self.assertEqual([t["id"] for t in self.state(future)["tasks"]], [scheduled])
+
+    def test_old_archive_recovers_cross_week_deferral(self):
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", """
+from datetime import date, datetime
+from pathlib import Path
+from core import ZONE, mutate, rollover_tasks, write_home
+from reviews import calendar_reviews, refresh_reviews
+
+with write_home(Path.cwd()) as db:
+    sunday, monday = date(2025, 12, 28), date(2025, 12, 29)
+    goal = mutate(db, 'goal-add', dict(title='发布试点', criterion='完成验收'))
+    task = mutate(db, 'task-add', dict(title='核对结果', goal=goal, day=sunday.isoformat()))
+    now = datetime(2025, 12, 29, 8, tzinfo=ZONE)
+    refresh_reviews(db, now)
+    db.execute("UPDATE reviews SET report=json_remove(report,'$.deferred')")
+    rollover_tasks(db, monday.isoformat())
+    refresh_reviews(db, now)
+    report = calendar_reviews(db, sunday, monday)
+    week = report['week']
+    assert week['status'] == 'archived'
+    assert week['deferred'] == report['weekly_comparison']['latest']['deferred'] == 1
+    assert week['moved'] == week['completed'] == 0
+    assert any('未完成' in gap and '核对结果' in gap for gap in week['goals'][0]['gaps'])
+    mutate(db, 'task-done', dict(id=task, version=2, day=monday.isoformat()))
+    assert calendar_reviews(db, sunday, monday)['week'] == week
+"""], cwd=self.home, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_upgrade_preserves_database_and_backs_up_program(self):
+        goal = self.change("goal-add", title="保留目标", criterion="保留验收")
+        task = self.change("task-add", title="保留任务", goal=goal, day=DAY)
+        old = self.home / "web/index.html"
+        old.write_text("旧版页面", encoding="utf-8")
+        database = self.home / "assistant.sqlite3"
+        before = database.read_bytes()
+        result = self.run_cli(SOURCE, "upgrade", "--root", str(self.root))
+        self.assertEqual(result["updated"], ["web/index.html"])
+        backup = Path(result["backup"])
+        self.assertEqual((backup / "web/index.html").read_text(encoding="utf-8"), "旧版页面")
+        self.assertEqual(database.read_bytes(), before)
+        with sqlite3.connect(backup / database.name) as db:
+            self.assertEqual(db.execute("SELECT id FROM tasks").fetchone()[0], task)
+        self.assertEqual(old.read_bytes(), (SOURCE / "web/index.html").read_bytes())
+        self.assertIsNone(self.run_cli(SOURCE, "upgrade", "--root", str(self.root))["backup"])
+
+    def test_conversation_links_task_and_records_traceable_result(self):
+        goal = self.change("goal-add", title="发布试点", criterion="通过验收")
+        task = self.change("task-add", title="完成试点", goal=goal, day=DAY)
+        with sqlite3.connect(self.home / "assistant.sqlite3") as db:
+            chat = db.execute(
+                "INSERT INTO events(key,day,kind,title) VALUES(?,?,'AI 会话','演示会话')",
+                ("chat:demo:1:None:" + DAY, DAY),
+            ).lastrowid
+        for _ in range(2):
+            self.change("chat-link", conversation=chat, task=task)
+        data = dict(conversation=chat, task=task, title="已核对试点反馈", request_id="fixture-chat")
+        outcome = self.change("chat-record", **data)
+        self.assertEqual(self.change("chat-record", **data), outcome)
+        self.start()
+        state = self.state()
+        event = next(e for e in state["events"] if e["id"] == chat)
+        self.assertEqual([t["id"] for t in event["linked_tasks"]], [task])
+        self.assertEqual([r["id"] for r in event["linked_results"]], [outcome])
+        record = next(e for e in state["events"] if e["id"] == outcome)
+        self.assertEqual((record["goal"], record["conversation"]["id"]), (goal, chat))
+        self.assertEqual(state["tasks"][0]["status"], "open")
 
     def test_weekly_and_annual_review_close_and_keep_history(self):
         result = subprocess.run(

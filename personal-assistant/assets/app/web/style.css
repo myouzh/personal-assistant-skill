@@ -1467,3 +1467,5 @@ form footer {
 
 .goal-recommendations { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
 .goal-recommendations h3 { margin: 0; font-size: 16px; }
+
+.chat-actions { margin-top: 8px; }

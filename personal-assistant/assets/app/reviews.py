@@ -41,8 +41,8 @@ def make_report(db, start, end, through, active_ids):
         for gid in links[pid] & active_ids:
             blockers[gid].append(f"「{path}」仍有阻塞：{note}")
 
-    direct, related, activity, changes, pending, finished = (
-        defaultdict(list) for _ in range(6)
+    direct, related, activity, changes, deferred, pending, finished = (
+        defaultdict(list) for _ in range(7)
     )
     for event in events:
         gid = event["goal"]
@@ -53,6 +53,8 @@ def make_report(db, start, end, through, active_ids):
         else:
             for gid in links[event["project"]]:
                 related[gid].append(event)
+    completed_by_cutoff = {task["task"] for task in schedule
+                           if task["outcome"] == "done" and task["target"] <= limit}
     for task in schedule:
         gid = task["goal"]
         in_period = span[0] <= task["day"] <= limit
@@ -60,8 +62,11 @@ def make_report(db, start, end, through, active_ids):
             finished[gid].append(task)
         if in_period and task["outcome"] == "moved":
             changes[gid].append(task)
-        if in_period and (task["outcome"] == "open" or
-                          task["outcome"] == "done" and task["target"] > limit):
+        if in_period and task["outcome"] == "deferred":
+            deferred[gid].append(task)
+        if in_period and task["task"] not in completed_by_cutoff and (
+                          task["outcome"] == "open" or
+                          task["outcome"] in ("done", "deferred") and task["target"] > limit):
             pending[gid].append(task)
 
     if active_ids:
@@ -77,7 +82,7 @@ def make_report(db, start, end, through, active_ids):
         for gid, tasks in carry.items():
             pending[gid] = tasks + pending[gid]
 
-    relevant = set(active_ids) | direct.keys() | activity.keys() | changes.keys() | pending.keys() | finished.keys()
+    relevant = set(active_ids) | direct.keys() | activity.keys() | changes.keys() | deferred.keys() | pending.keys() | finished.keys()
     by_goal = []
     for goal in goals:
         gid = goal["id"]
@@ -101,6 +106,8 @@ def make_report(db, start, end, through, active_ids):
             gaps.append(f"截至 {limit} 有 {len(pending[gid])} 项计划{label}，最早为「{task['title']}」。")
         if changes[gid]:
             gaps.append(f"出现 {len(changes[gid])} 次改期，核对是否需要缩小交付范围或调整排期。")
+        if deferred[gid]:
+            gaps.append(f"有 {len(deferred[gid])} 次未完成任务自动顺延。")
         if not proof and not finished[gid]:
             gaps.append("本期缺少可核对的成果或完成记录。")
         if not gaps:
@@ -124,7 +131,7 @@ def make_report(db, start, end, through, active_ids):
         start=start.isoformat(), end=end.isoformat(), through=limit, goals=by_goal,
         counts=dict(Counter(e["kind"] for e in events)), total=len(events), unlinked=len(unlinked),
         completed=sum(map(len, finished.values())), moved=sum(map(len, changes.values())),
-        active_ids=sorted(active_ids),
+        deferred=sum(map(len, deferred.values())), active_ids=sorted(active_ids),
     )
 
 
@@ -153,9 +160,16 @@ def refresh_reviews(db, now):
         if recorded_days and current_period[0] > min(recorded_days):
             periods.add(bounds(current_period[0] - timedelta(days=1), kind))
         for start, end in sorted(periods):
+            # Repair archives created before automatic deferrals were counted.
             previous = saved.get(start.isoformat())
-            if (previous and previous["finalized"]) or end > current:
+            if end > current:
                 continue
+            if previous and previous["finalized"]:
+                if "deferred" in json.loads(previous["report"]) or not db.execute(
+                    "SELECT 1 FROM schedule WHERE outcome='deferred' AND day BETWEEN ? AND ? LIMIT 1",
+                    (start.isoformat(), end.isoformat()),
+                ).fetchone():
+                    continue
             if end == current and now.time() < REVIEW_TIME:
                 continue
             scope = active if end == current else set()
@@ -181,13 +195,14 @@ def period_metrics(db, start, end):
     projects = db.execute(
         "SELECT count(DISTINCT project) FROM daily_activity WHERE day BETWEEN ? AND ?", span,
     ).fetchone()[0]
-    completed, moved = db.execute(
+    completed, moved, deferred = db.execute(
         """SELECT count(*) FILTER (WHERE outcome='done' AND target BETWEEN ? AND ?),
-                  count(*) FILTER (WHERE outcome='moved' AND day BETWEEN ? AND ?)
-           FROM schedule WHERE outcome IN ('done','moved')""", (*span, *span),
+                  count(*) FILTER (WHERE outcome='moved' AND day BETWEEN ? AND ?),
+                  count(*) FILTER (WHERE outcome='deferred' AND day BETWEEN ? AND ?)
+           FROM schedule WHERE outcome IN ('done','moved','deferred')""", (*span, *span, *span),
     ).fetchone()
     return dict(start=span[0], end=span[1], daily=daily, counts=counts, total=sum(daily.values()),
-                days=len(daily), projects=projects, completed=completed, moved=moved)
+                days=len(daily), projects=projects, completed=completed, moved=moved, deferred=deferred)
 
 
 def project_review(db, start, end):

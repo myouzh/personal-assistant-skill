@@ -9,6 +9,8 @@ import json
 import os
 import plistlib
 import shutil
+import sqlite3
+import tempfile
 import subprocess
 from contextlib import closing
 from pathlib import Path
@@ -21,6 +23,7 @@ from skill_inventory import sync_inventory
 
 HERE = Path(__file__).resolve().parent
 PORT = 8765
+VERSION = "1.1.0"
 PACKAGE = (
     "assistantctl.py",
     "assistantctl",
@@ -74,6 +77,60 @@ def initialize(root):
             db.execute("INSERT INTO config VALUES('root_project',?)", (root.name,))
         errors = scan(db, root, first)
     return {"home": str(home), "scan_errors": errors}
+
+
+def upgrade(root):
+    home = root.expanduser().resolve(strict=True) / "个人助理"
+    database = home / "assistant.sqlite3"
+    if not database.is_file() or linked_path(home) or linked_path(database):
+        raise ValueError("请指定已有私人助理的项目根目录")
+    if home == HERE:
+        raise ValueError("请从新下载的 Skill 运行 upgrade，目标选已有安装的项目根目录")
+
+    with closing(sqlite3.connect(database, timeout=60)) as lock:
+        lock.execute("BEGIN IMMEDIATE")
+        changed = []
+        for name in PACKAGE:
+            target = home / name
+            if target.resolve() != target or (target.exists() and not target.is_file()):
+                raise ValueError("升级位置不是普通文件：" + str(target))
+            if not target.exists() or (HERE / name).read_bytes() != target.read_bytes():
+                changed.append(name)
+        if not changed:
+            return {"home": str(home), "version": VERSION, "updated": [], "backup": None}
+        backups = home / "backups"
+        if backups.is_symlink() or (backups.exists() and linked_path(backups)):
+            raise ValueError("备份位置包含链接：" + str(backups))
+        backups.mkdir(exist_ok=True)
+        backup = Path(tempfile.mkdtemp(prefix="upgrade-", dir=backups))
+        with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as source:
+            with closing(sqlite3.connect(backup / database.name)) as destination:
+                source.backup(destination)
+        with tempfile.TemporaryDirectory(prefix=".upgrade-", dir=backup) as stage:
+            staged = Path(stage)
+            for name in changed:
+                target, incoming, old = home / name, staged / name, backup / name
+                incoming.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(HERE / name, incoming)
+                if target.exists():
+                    old.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(target, old)
+            replaced = []
+            try:
+                for name in changed:
+                    target = home / name
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(staged / name, target)
+                    replaced.append(name)
+            except OSError as exc:
+                for name in reversed(replaced):
+                    old = backup / name
+                    if old.exists():
+                        shutil.copy2(old, home / name)
+                    else:
+                        (home / name).unlink()
+                raise OSError(f"升级失败，备份位于 {backup}：{exc}") from exc
+    return {"home": str(home), "version": VERSION, "updated": changed, "backup": str(backup)}
 
 
 def root_path(db, home):
@@ -172,8 +229,10 @@ def autostart(enable):
 
 def main():
     parser = argparse.ArgumentParser(description="AI私人助理 · 本地工作台")
+    parser.add_argument("--version", action="version", version=VERSION)
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("init").add_argument("--root", type=Path, default=HERE.parent)
+    sub.add_parser("upgrade").add_argument("--root", type=Path, required=True)
     sub.add_parser("scan")
     sub.add_parser("status")
     sub.add_parser("skills", help="同步并查看本机共享技能入口和安装位置")
@@ -194,6 +253,8 @@ def main():
             "task-move",
             "task-done",
             "record",
+            "chat-link",
+            "chat-record",
         ],
     )
     a.add_argument("json", nargs="?", help="JSON 对象；省略时从标准输入读取 UTF-8 JSON")
@@ -204,6 +265,8 @@ def main():
     args = parser.parse_args()
     if args.cmd == "init":
         return initialize(args.root)
+    if args.cmd == "upgrade":
+        return upgrade(args.root)
     if not (HERE / "assistant.sqlite3").is_file():
         if args.cmd == "serve":
             initialize(HERE.parent)
