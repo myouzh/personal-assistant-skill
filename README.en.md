@@ -21,7 +21,7 @@ Personal Assistant is a local dashboard for tracking what you want to achieve, w
 
 | Dashboard page | What you can do |
 | --- | --- |
-| **Today · 今日工作台** | Review tasks and activity. Pick recommendations ranked by goal priority or move an existing task to today. |
+| **Today · 今日工作台** | Review tasks and activity. Pick recommendations ranked by goal priority or move an existing task to today. Unfinished overdue tasks roll forward to today, with the number of days shown. |
 | **Goals · 我的目标** | Set completion criteria, priorities, deadlines, next steps, and milestones. |
 | **Calendar · 工作日历** | Inspect tasks and activity by date. Read daily AI conversation summaries, weekly reviews, and year-end reports. |
 | **Projects · 项目总览** | See project status, results, blockers, next steps, folder size, last filesystem modification, and last recorded activity. |

@@ -726,6 +726,18 @@ main header {
   padding: 1px 7px;
   font-weight: 650;
 }
+.meta .overdue-badge[data-severity="low"] {
+  background: var(--amber-50);
+  color: var(--amber-700);
+}
+.meta .overdue-badge[data-severity="medium"] {
+  background: #ffe4c2;
+  color: #913c0d;
+}
+.meta .overdue-badge[data-severity="high"] {
+  background: #a12525;
+  color: #fff;
+}
 .check {
   width: 15px;
   height: 15px;

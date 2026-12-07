@@ -9,7 +9,7 @@ from pathlib import Path
 
 from skill_inventory import sync_inventory
 from conversations import collect
-from core import ZONE, add_event, day, reference, rows, today
+from core import ZONE, add_event, day, reference, rollover_tasks, rows, today
 from reviews import refresh_reviews
 
 SKIP = {
@@ -376,6 +376,7 @@ def scan(db, root, initial=False):
     sync_inventory(db, root)
     errors.extend(collect(db, root))
     now = datetime.now(ZONE)
+    rollover_tasks(db, now.date().isoformat())
     refresh_reviews(db, now)
     db.execute(
         "INSERT OR REPLACE INTO config VALUES('scanned',?)",

@@ -124,12 +124,15 @@ def goal_list(db):
     return goals
 
 
+TASK_SCHEDULE = """SELECT t.*,s.outcome,s.target,
+    (SELECT count(*) FROM schedule prior
+     WHERE prior.task=t.id AND prior.outcome='deferred' AND prior.day<s.day) AS overdue_days
+    FROM schedule s JOIN tasks t ON s.task=t.id"""
+
+
 def tasks_on(db, when):
     return rows(
-        db,
-        """SELECT t.*,s.outcome,s.target FROM schedule s JOIN tasks t ON s.task=t.id
-                        WHERE s.day=? ORDER BY t.id""",
-        (when,),
+        db, TASK_SCHEDULE + " WHERE s.day=? ORDER BY t.id", (when,),
     )
 
 
@@ -244,6 +247,27 @@ def related(db, data):
     return goal, project
 
 
+def move_task(db, task_id, origin, target, outcome):
+    db.execute(
+        "UPDATE schedule SET outcome=?,target=? WHERE task=? AND day=?",
+        (outcome, target, task_id, origin),
+    )
+    db.execute("INSERT OR REPLACE INTO schedule VALUES(?,?,'open',NULL)", (task_id, target))
+    db.execute("UPDATE tasks SET scheduled=?,version=version+1 WHERE id=?", (target, task_id))
+
+
+def rollover_tasks(db, when):
+    """Advance unfinished tasks one day at a time, preserving missed dates."""
+    overdue = db.execute(
+        "SELECT id,scheduled FROM tasks WHERE status='open' AND scheduled<?", (when,),
+    ).fetchall()
+    for task_id, origin in overdue:
+        while origin < when:
+            target = (date.fromisoformat(origin) + timedelta(days=1)).isoformat()
+            move_task(db, task_id, origin, target, "deferred")
+            origin = target
+
+
 def mutate(db, op, data):
     if op in ("goal-add", "goal-edit"):
         old = existing(db, "goals", data) if op == "goal-edit" else {}
@@ -346,12 +370,7 @@ def mutate(db, op, data):
             target = day(data.get("day"))
             if target == origin:
                 return tid
-            db.execute(
-                "UPDATE schedule SET outcome='moved',target=? WHERE task=? AND day=?",
-                (target, tid, origin),
-            )
-            db.execute("INSERT OR REPLACE INTO schedule VALUES(?,?,'open',NULL)", (tid, target))
-            db.execute("UPDATE tasks SET scheduled=?,version=version+1 WHERE id=?", (target, tid))
+            move_task(db, tid, origin, target, "moved")
         else:
             when = day(data.get("day", today()))
             title = string(data, "result") or t["title"]
@@ -400,7 +419,7 @@ def mutate(db, op, data):
 
 def snapshot(db, current=None):
     current = current or today()
-    out = [f"# 私人助理 · {current}", "", "## 当前目标"]
+    out = [f"# AI私人助理 · {current}", "", "## 当前目标"]
     goals = goal_list(db)
     for g in goals:
         if g["status"] == "active":
@@ -414,7 +433,9 @@ def snapshot(db, current=None):
     for t in tasks:
         out.append(
             f"- #{t['id']} {t['title']}｜"
-            + {"done": "已完成", "moved": "改期至 " + str(t["target"]), "open": "待完成"}[
+            + {"done": "已完成", "moved": "改期至 " + str(t["target"]),
+               "deferred": "自动顺延至 " + str(t["target"]),
+               "open": f"累计顺延 {t['overdue_days']} 天" if t["overdue_days"] else "待完成"}[
                 t["outcome"]
             ]
         )
@@ -494,9 +515,7 @@ def view(db, when, year, include_reviews=False, review_month=None):
     milestones = {g["id"]: [] for g in goals}
     for t in rows(
         db,
-        """SELECT t.*,s.outcome,s.target FROM tasks t
-           JOIN schedule s ON s.task=t.id AND s.day=t.scheduled
-           WHERE t.goal IS NOT NULL ORDER BY t.scheduled,t.id""",
+        TASK_SCHEDULE + " WHERE t.goal IS NOT NULL AND s.day=t.scheduled ORDER BY t.scheduled,t.id",
     ):
         milestones[t["goal"]].append(t)
     for g in goals:

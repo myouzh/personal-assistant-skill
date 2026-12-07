@@ -210,16 +210,24 @@ function heading(title, sub, buttons = "", note = "") {
 const checkGlyph = (outcome) =>
   outcome === "done"
     ? '<span aria-hidden="true">✓</span><span class="sr-only">已完成</span>'
-    : outcome === "moved"
-      ? '<span aria-hidden="true">↗</span><span class="sr-only">已改期</span>'
+    : outcome === "moved" || outcome === "deferred"
+      ? '<span aria-hidden="true">↗</span>'
       : '<span class="sr-only">待完成</span>';
+function taskStatus(task) {
+  if (task.outcome === "deferred") return `<span>自动顺延至 ${esc(task.target)}</span>`;
+  if (task.outcome === "moved") return `<span>改期至 ${esc(task.target)}</span>`;
+  if (task.outcome === "done") return `<span>完成于 ${esc(task.target)}</span>`;
+  if (!task.overdue_days) return "<span>待完成</span>";
+  const severity = task.overdue_days >= 4 ? "high" : task.overdue_days >= 2 ? "medium" : "low";
+  return `<b class="overdue-badge" data-severity="${severity}">已顺延 ${task.overdue_days} 天</b>`;
+}
 function taskList() {
   if (!data.tasks.length)
     return empty(
       "当天还没有任务，可添加计划或从目标中选入下一步。",
       iconButton("＋ 添加任务", "task", "", "primary"),
     );
-  return `<ul class="rows">${data.tasks.map((t) => `<li><span class="check ${t.outcome}">${checkGlyph(t.outcome)}</span><div class="grow"><strong>${esc(t.title)}</strong><div class="meta">${tags(t.goal, t.project)}<span>${t.outcome === "moved" ? `改期至 ${esc(t.target)}` : t.outcome === "done" ? `完成于 ${esc(t.target)}` : "待完成"}</span></div></div>${t.outcome === "open" ? `<div class="actions">${iconButton("完成", "done", t.id)}${iconButton("改期", "move", t.id)}</div>` : ""}</li>`).join("")}</ul>`;
+  return `<ul class="rows">${data.tasks.map((t) => `<li><span class="check ${t.outcome}">${checkGlyph(t.outcome)}</span><div class="grow"><strong>${esc(t.title)}</strong><div class="meta">${tags(t.goal, t.project)}${taskStatus(t)}</div></div>${t.outcome === "open" ? `<div class="actions">${iconButton("完成", "done", t.id)}${iconButton("改期", "move", t.id)}</div>` : ""}</li>`).join("")}</ul>`;
 }
 function eventList() {
   if (!data.events.length)
@@ -501,7 +509,7 @@ function calendarPage() {
 function goalMilestones(g) {
   const items = (g.milestones || []).map((t) => `<li>
     <a class="milestone-date" href="#tab=calendar&amp;day=${esc(t.scheduled)}"><time datetime="${esc(t.scheduled)}">${esc(t.scheduled)}</time></a>
-    <div class="grow"><strong>${esc(t.title)}</strong><div class="meta">${t.outcome === "done" ? "完成于 " + esc(t.target) : "待完成"}</div></div>
+    <div class="grow"><strong>${esc(t.title)}</strong><div class="meta">${taskStatus(t)}</div></div>
     ${t.outcome === "open" ? `<div class="actions">${iconButton("改期", "move", t.id)}${iconButton("完成", "done", t.id)}</div>` : ""}
   </li>`).join("");
   return `<section class="goal-milestones" aria-label="${esc(g.title)}的里程碑">

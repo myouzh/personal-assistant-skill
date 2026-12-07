@@ -15,7 +15,7 @@ from pathlib import Path
 
 from chat_summary import set_note
 from conversations import conversation
-from core import connect, day, mutate, SCHEMA, snapshot, today, view, write_home
+from core import connect, day, mutate, rollover_tasks, SCHEMA, snapshot, today, view, write_home
 from scan import linked_path, scan
 from skill_inventory import sync_inventory
 
@@ -89,6 +89,10 @@ def rescan(home):
 
 def read_state(home, when, year, include_reviews=False, review_month=None):
     with closing(connect(home)) as db:
+        current = today()
+        if db.execute("SELECT 1 FROM tasks WHERE status='open' AND scheduled<? LIMIT 1", (current,)).fetchone():
+            with write_home(home) as writable:
+                rollover_tasks(writable, current)
         db.execute("BEGIN")
         result = view(db, when, year, include_reviews, review_month)
         result["scan_errors"] = json.loads(
@@ -167,7 +171,7 @@ def autostart(enable):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="私人助理 · 本地工作台")
+    parser = argparse.ArgumentParser(description="AI私人助理 · 本地工作台")
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("init").add_argument("--root", type=Path, default=HERE.parent)
     sub.add_parser("scan")
@@ -216,6 +220,7 @@ def main():
             return sync_inventory(db,root_path(db,HERE))
     if args.cmd == "status":
         with write_home(HERE) as db:
+            rollover_tasks(db, today())
             content = snapshot(db)
         print(content, end="")
         return

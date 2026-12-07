@@ -153,6 +153,32 @@ class WorkbenchTest(unittest.TestCase):
         self.assertEqual(saved["title"], "学习备考")
         self.assertEqual(len(saved["milestones"]), 2)
 
+    def test_unfinished_tasks_roll_forward_with_history(self):
+        missed = (TODAY - timedelta(days=4)).isoformat()
+        next_day = (TODAY - timedelta(days=3)).isoformat()
+        future = (TODAY + timedelta(days=1)).isoformat()
+        goal = self.change("goal-add", title="学习备考", criterion="通过考试")
+        carried = self.change("task-add", title="补完第一章", day=missed, goal=goal)
+        finished = self.change("task-add", title="已完成的准备", day=missed)
+        self.change("task-done", id=finished, version=1, day=missed)
+        scheduled = self.change("task-add", title="明日计划", day=future)
+        self.start()
+
+        current, = self.state()["tasks"]
+        self.assertEqual((current["id"], current["outcome"], current["overdue_days"]),
+                         (carried, "open", 4))
+        self.assertEqual(self.state()["tasks"], [current])
+        original = next(t for t in self.state(missed)["tasks"] if t["id"] == carried)
+        self.assertEqual((original["outcome"], original["target"]), ("deferred", next_day))
+        self.assertEqual(self.state(next_day)["tasks"][0]["outcome"], "deferred")
+        self.assertEqual(self.state(future)["tasks"][0]["id"], scheduled)
+        milestone, = next(g for g in self.state()["goals"] if g["id"] == goal)["milestones"]
+        self.assertEqual((milestone["scheduled"], milestone["overdue_days"]), (DAY, 4))
+
+        self.change("task-done", id=carried, version=current["version"], day=DAY)
+        self.assertEqual(self.state()["tasks"][0]["outcome"], "done")
+        self.assertEqual([t["id"] for t in self.state(future)["tasks"]], [scheduled])
+
     def test_weekly_and_annual_review_close_and_keep_history(self):
         result = subprocess.run(
             [sys.executable, "-c", """
