@@ -244,13 +244,18 @@ function eventList() {
       iconButton("记录成果", "record"),
     );
   return `<ul class="rows">${data.events.map((e) => {
-    const meta = `<div class="meta"><b>${esc(e.kind)}</b>${tags(e.goal, e.project)}</div>`;
+    const client = e.kind === "AI 会话" ? (e.client || (e.sources?.[0] || "").split(" · ")[0]) : "";
+    const meta = `<div class="meta"><b>${esc(e.kind)}</b>${client ? `<span class="chat-client">${esc(client)}</span>` : ""}${tags(e.goal, e.project)}</div>`;
     const start = `<li id="activity-${e.id}" tabindex="-1"><div class="grow">${meta}`;
     if (e.kind === "AI 会话") {
       const tasks = e.linked_tasks.map((t) =>
         `<a href="#tab=calendar&amp;day=${esc(t.scheduled)}">${esc(t.title)}</a>`).join(" · ");
       const results = e.linked_results.map((r) => activityLink(r.day, r.id, r.title)).join(" · ");
-      return start + `<p class="chat-summary">${esc(e.summary || e.title)}</p>
+      const title = (e.title || "").trim();
+      const summary = (e.summary || "").trim();
+      const heading = title ? `<strong class="chat-title">${esc(title)}</strong>` : "";
+      const body = summary && summary !== title ? `<p class="chat-summary">${esc(summary)}</p>` : "";
+      return start + `${heading}${body}
         ${tasks ? `<p class="meta">关联任务 ${tasks}</p>` : ""}
         ${results ? `<p class="meta">已记录成果 ${results}</p>` : ""}
         <div class="actions chat-actions">${iconButton("关联任务", "chat-link", e.id)}${iconButton("记为成果", "chat-record", e.id)}</div></div></li>`;
@@ -982,10 +987,11 @@ document.addEventListener("click", async (e) => {
   const b = e.target.closest("[data-act],#sync");
   if (!b) return;
   const isScan = (b.dataset.act || "scan") === "scan";
+  const isIconSync = b.id === "sync";
   const originalLabel = b.textContent;
   b.disabled = true;
   b.setAttribute("aria-busy", "true");
-  if (isScan) b.textContent = "扫描中…";
+  if (isScan && !isIconSync) b.textContent = "扫描中…";
   try {
     await act(b.dataset.act || "scan", b.dataset.id);
   } catch (err) {
@@ -993,7 +999,7 @@ document.addEventListener("click", async (e) => {
   } finally {
     b.disabled = false;
     b.removeAttribute("aria-busy");
-    if (isScan) b.textContent = originalLabel;
+    if (isScan && !isIconSync) b.textContent = originalLabel;
   }
 });
 document.addEventListener("change", (e) => {
@@ -1065,7 +1071,7 @@ setInterval(() => {
   const active = document.activeElement;
   if (
     (active && content.contains(active)) ||
-    (active && $("#nav").contains(active)) ||
+    (active && $("nav")?.contains(active)) ||
     Date.now() - lastInput < 3000
   ) {
     pendingRender = true;

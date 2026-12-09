@@ -253,6 +253,34 @@ class ConversationTest(unittest.TestCase):
         self.assertEqual(self.scan(), 2)
         self.assertEqual(conversation(self.home, event)["messages"][-1]["body"], "完整答复")
 
+    def test_antigravity_title_and_client(self):
+        antigravity = self.home.parent / ".gemini" / "antigravity"
+        transcript = antigravity / "brain" / "ag-title" / ".system_generated" / "logs" / "transcript.jsonl"
+        transcript.parent.mkdir(parents=True)
+        now = datetime.now(ZONE).isoformat(timespec="seconds")
+        transcript.write_text(
+            json.dumps(dict(type="USER_INPUT", step_index=1, created_at=now,
+                            content="<USER_REQUEST>\n整理项目进展\n</USER_REQUEST>\n<ADDITIONAL_METADATA>x</ADDITIONAL_METADATA>")) + "\n",
+            encoding="utf-8",
+        )
+        with closing(sqlite3.connect(antigravity / "conversation_summaries.db")) as meta:
+            with meta:
+                meta.execute("CREATE TABLE conversation_summaries(conversation_id, workspace_uris, parent_conversation_id, title)")
+                meta.execute("INSERT INTO conversation_summaries VALUES (?,?,NULL,?)",
+                             ("ag-title", json.dumps([self.root.as_uri()]), "项目进展梳理"))
+        os.environ["GEMINI_HOME"] = str(self.home.parent / ".gemini")
+        try:
+            scan_status.configure(self.db, dict(sources=["Antigravity"], days=0))
+            self.assertEqual(scan_workspace(self.db, self.root), [])
+        finally:
+            os.environ.pop("GEMINI_HOME", None)
+        today_str = now[:10]
+        events = view(self.db, today_str, int(today_str[:4]))["events"]
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["client"], "Antigravity")
+        self.assertEqual(events[0]["title"], "项目进展梳理")
+        self.assertEqual(events[0]["summary"], "讨论整理项目进展。")
+
 
 if __name__ == "__main__":
     unittest.main()

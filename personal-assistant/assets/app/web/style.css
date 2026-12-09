@@ -371,6 +371,14 @@ nav a.active::before {
   border: 0;
   font-size: 20px;
 }
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.sync .icon[aria-busy="true"] {
+  animation: spin 0.8s linear infinite;
+}
 main {
   margin-left: 208px;
   max-width: 1590px;
@@ -1423,6 +1431,14 @@ form footer {
   }
 }
 
+.meta .chat-client {
+  color: var(--stone-700);
+  font-weight: 600;
+}
+.chat-title {
+  display: block;
+  margin-bottom: 4px;
+}
 .chat-summary {
   color: var(--ink);
   overflow-wrap: anywhere;

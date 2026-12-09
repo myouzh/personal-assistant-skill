@@ -154,6 +154,8 @@ def evidence(db, start, end):
             )
         ]
         if e["kind"] == "AI 会话":
+            parts = (e.get("key") or "").split(":")
+            e["client"] = parts[1] if len(parts) > 2 and parts[0] == "chat" else ""
             e["linked_tasks"] = rows(db, """SELECT DISTINCT t.id,t.title,t.scheduled,t.status
                 FROM chat_tasks l JOIN tasks t ON t.id=l.task
                 JOIN events c ON c.key=l.chat LEFT JOIN chat_digest d ON d.event=c.id

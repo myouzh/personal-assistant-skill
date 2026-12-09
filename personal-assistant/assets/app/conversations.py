@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
@@ -15,6 +16,11 @@ from core import ZONE, add_event, connect, rows
 
 KIND = "AI 会话"
 VISIBLE = ("userMessage", "agentMessage", "plan")
+
+
+def unwrap_user_request(text):
+    match = re.search(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", text, re.S)
+    return match.group(1).strip() if match else text
 
 
 def project_for(cwd, root, projects, worktrees, root_project=None):
@@ -75,6 +81,8 @@ def save(db, client, sid, pid, mid, stamp, role, body, title):
     key = f"chat:{client}:{sid}:{pid}:{when}"
     short = " ".join((title or body).split())[:110]
     event = add_event(db, key, when, pid, None, short, KIND, f"{client} · {sid}")
+    if short:
+        db.execute("UPDATE events SET title=? WHERE id=? AND title<>?", (short, event, short))
     changed = db.execute(
         """INSERT INTO chat_messages(event,msg,stamp,role,body) VALUES(?,?,?,?,?)
                   ON CONFLICT(event,msg) DO UPDATE SET body=excluded.body,role=excluded.role,stamp=excluded.stamp
@@ -167,18 +175,27 @@ def visible_input(body):
     )
 
 
-def transcript(db, path, client, locate, indexed, scope, emit, workspace="", session=""):
+def transcript(db, path, client, locate, indexed, scope, emit, workspace="", session="", session_title=""):
     stat = path.stat()
     key = f"chatfile:{client}:{path}"
     row = db.execute("SELECT value FROM config WHERE key=?", (key,)).fetchone()
     identity = f"{scope}:{stat.st_ino}"
     offset = 0
-    cwd, sid, title = workspace, session, ""
+    cwd, sid, title = workspace, session, session_title
     if row:
         prev = json.loads(row[0])
         if prev["identity"] == identity and prev["offset"] <= stat.st_size:
             offset, cwd, sid, title = (prev[k] for k in ("offset", "cwd", "sid", "title"))
+            if session_title:
+                title = session_title
             if offset == stat.st_size and prev["mtime"] == stat.st_mtime_ns:
+                if session_title and prev.get("title") != session_title:
+                    db.execute(
+                        "UPDATE events SET title=? WHERE kind=? AND key GLOB ?",
+                        (session_title, KIND, f"chat:{client}:{sid}:*"),
+                    )
+                    prev["title"] = session_title
+                    db.execute("INSERT OR REPLACE INTO config VALUES(?,?)", (key, json.dumps(prev)))
                 return
             if offset == stat.st_size:
                 offset = 0
@@ -230,6 +247,8 @@ def transcript(db, path, client, locate, indexed, scope, emit, workspace="", ses
                 if role is None:
                     continue
                 body = plain(r.get("content"))
+                if role == "user":
+                    body = unwrap_user_request(body)
                 mid = str(r["step_index"]) if "step_index" in r else None
             elif client in ("WorkBuddy", "豆包工作"):
                 if r.get("type", "message") != "message" or r.get("role") not in ("user", "assistant"):
@@ -283,9 +302,13 @@ def antigravity_logs(home, locate):
     if not index.is_file():
         return
     with closing(source_db(index)) as db:
-        for sid, workspaces in db.execute(
-            "SELECT conversation_id,workspace_uris FROM conversation_summaries WHERE coalesce(parent_conversation_id,'')=''"
-        ):
+        cols = {r[1] for r in db.execute("PRAGMA table_info(conversation_summaries)")}
+        sql = (
+            "SELECT conversation_id,workspace_uris,coalesce(title,'') FROM conversation_summaries WHERE coalesce(parent_conversation_id,'')=''"
+            if "title" in cols
+            else "SELECT conversation_id,workspace_uris,'' FROM conversation_summaries WHERE coalesce(parent_conversation_id,'')=''"
+        )
+        for sid, workspaces, title in db.execute(sql):
             if not isinstance(sid, str) or Path(sid).name != sid or sid in ("", ".", ".."):
                 continue
             try:
@@ -311,7 +334,7 @@ def antigravity_logs(home, locate):
                 if not path.is_file():
                     path = folder / "transcript_full.jsonl"
                 if path.is_file() and not path.is_symlink():
-                    yield path, cwd, sid
+                    yield path, cwd, sid, " ".join((title or "").split())[:110]
                 break
 
 
@@ -379,8 +402,8 @@ def collect(db, root, diagnostics=None, since=""):
                 continue
             info["inputs"] += 1
             try:
-                for path, cwd, sid in antigravity_logs(home, locate):
-                    transcript(db, path, "Antigravity", locate, indexed, scope + cwd, emit, cwd, sid)
+                for path, cwd, sid, session_title in antigravity_logs(home, locate):
+                    transcript(db, path, "Antigravity", locate, indexed, scope + cwd, emit, cwd, sid, session_title)
             except (OSError, ValueError, sqlite3.Error) as err:
                 info["errors"].append(f"Antigravity {name}：{err}")
     errors = [err for info in diagnostics.values() for err in info["errors"]]
